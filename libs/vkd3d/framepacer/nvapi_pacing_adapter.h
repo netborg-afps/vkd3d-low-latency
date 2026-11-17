@@ -75,7 +75,9 @@ namespace pacer {
             std::atomic_thread_fence( std::memory_order_release );
 
             uint16_t index = m_curIndex++ % NUM_FRAMES;
-            uint64_t pacerId = m_pacerSimulationId++;
+
+            uint64_t pacerId = m_pacerSimulationId.load( std::memory_order_relaxed );
+            m_pacerSimulationId.store( pacerId + 1, std::memory_order_release );
 
             m_frames[index].pacerId.store( pacerId, std::memory_order_relaxed );
             m_frames[index].start_t.store( t, std::memory_order_relaxed );
@@ -113,6 +115,10 @@ namespace pacer {
             updateTimestamp<&PacerFrame::renderEnd>( nvId );
         }
 
+        uint64_t getCurPacerSimulationId() const {
+            return m_pacerSimulationId.load(std::memory_order_acquire);
+        }
+
         constexpr static uint64_t INVALID_PACER_ID = 0;
 
     private:
@@ -147,7 +153,7 @@ namespace pacer {
 
         std::array< PacerFrame, NUM_FRAMES > m_frames = { };
         size_t m_curIndex = { 0 };
-        uint64_t m_pacerSimulationId = { 2 };
+        std::atomic<uint64_t> m_pacerSimulationId = { 2 };
 
     };
 
@@ -163,12 +169,12 @@ namespace pacer {
 
         void sleepAndBeginFrame() {
             // only sleep once before seeing a simulation marker
-            uint64_t pacerId = m_pacerState.simulation.load( std::memory_order_acquire ) + 1;
 
             if (!m_pendingSleep.load( std::memory_order_acquire )) {
+                uint64_t pacerId = m_mapping.getCurPacerSimulationId();
                 _INFO( "sleeping for pacerId %" PRIu64 " \n", pacerId );
                 m_device->m_pacer->sleep(
-                    pacerId + m_pacerState.drift.load( std::memory_order_acquire ),
+                    pacerId + m_drift.load( std::memory_order_acquire ),
                     m_lastEndSleep.load( std::memory_order_acquire ));
                 m_pendingSleep.store( true, std::memory_order_release );
             }
@@ -205,7 +211,6 @@ namespace pacer {
                         WARN( "Simulation marker without prior sleep. Game doesn't want to get paced? \n" );
 
                     _INFO( "timestamp stored for pacerId %" PRIu64 " \n", pacerId );
-                    m_pacerState.simulation.store( pacerId, std::memory_order_release );
                     m_pendingSleep.store( false, std::memory_order_release );
                     break;
                 }
@@ -236,7 +241,7 @@ namespace pacer {
                                "   projected cpuId = %" PRIu64 " \n",
                                pacerId, drift, pacerId + drift );
                         if (drift != std::numeric_limits<int64_t>::max())
-                            m_pacerState.drift.store( drift, std::memory_order_release );
+                            m_drift.store( drift, std::memory_order_release );
                     }
                     break;
                 }
@@ -257,13 +262,8 @@ namespace pacer {
 
         std::atomic<bool> m_pendingSleep = { false };
         std::atomic<time_point> m_lastEndSleep = { };
+        std::atomic<int64_t> m_drift = { 0 };
 
-        struct PacerState {
-            std::atomic<uint64_t> simulation  = { 1 };
-            std::atomic<int64_t> drift        = { 0 };
-        };
-
-        PacerState m_pacerState;
         NvApi_FrameIdMap m_mapping;
 
     };
