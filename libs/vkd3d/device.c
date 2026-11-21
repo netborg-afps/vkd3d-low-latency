@@ -31,10 +31,12 @@
 
 static uint32_t vkd3d_get_vk_version(void)
 {
-    int major, minor, patch;
+    int major, minor, patch, rev;
 
-    vkd3d_parse_version(PACKAGE_VERSION, &major, &minor, &patch);
-    INFO("vkd3d-proton - applicationVersion: %d.%d.%d.\n", major, minor, patch);
+    vkd3d_parse_version(PACKAGE_VERSION, &major, &minor, &patch, &rev);
+    if (rev)
+        INFO("vkd3d-low-latency - applicationVersion: %d.%d.%d-%d.\n", major, minor, patch, rev);
+    else INFO("vkd3d-low-latency - applicationVersion: %d.%d.%d.\n", major, minor, patch);
     return VK_MAKE_VERSION(major, minor, patch);
 }
 

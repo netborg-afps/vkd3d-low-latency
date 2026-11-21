@@ -257,7 +257,7 @@ static inline bool is_power_of_two(unsigned int x)
     return x && !(x & (x -1));
 }
 
-static inline void vkd3d_parse_version(const char *version, int *major, int *minor, int *patch)
+static inline void vkd3d_parse_version(const char *version, int *major, int *minor, int *patch, int *rev)
 {
     char *end;
 
@@ -269,7 +269,17 @@ static inline void vkd3d_parse_version(const char *version, int *major, int *min
     version = end;
     if (*version == '.')
         ++version;
-    *patch = strtol(version, NULL, 10);
+    *patch = strtol(version, &end, 10);
+    version = end;
+    if (*version == '-')
+    {
+        ++version;
+        *rev = strtol(version, NULL, 10);
+    }
+    else
+    {
+        *rev = 0;
+    }
 }
 
 static inline uint32_t float_bits_to_uint32(float f)
