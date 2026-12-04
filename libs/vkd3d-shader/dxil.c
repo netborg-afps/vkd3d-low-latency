@@ -185,6 +185,11 @@ static dxil_spv_bool dxil_remap_inner(
 
             if (vkd3d_shader_binding_is_root_descriptor(binding))
             {
+                /* Can happen if dxil-spirv attempts to get a texel buffer fallback when sparse feedback is used.
+                 * If we map to a root descriptor, feedback is undefined, so reject the fallback. */
+                if (d3d_binding->kind == DXIL_SPV_RESOURCE_KIND_TYPED_BUFFER)
+                    return DXIL_SPV_FALSE;
+
                 if ((remap->shader_interface_flags & VKD3D_SHADER_INTERFACE_HEAP_LOWERING) &&
                     (descriptor_type == VKD3D_SHADER_DESCRIPTOR_TYPE_CBV ||
                         d3d_binding->kind == DXIL_SPV_RESOURCE_KIND_RT_ACCELERATION_STRUCTURE ||
@@ -221,15 +226,22 @@ static dxil_spv_bool dxil_remap_inner(
                 }
                 else
                 {
+                    bool can_lower;
+
                     vk_binding->bindless.heap_root_offset = binding->descriptor_offset +
                             d3d_binding->register_index - binding->register_index;
                     vk_binding->root_constant_index = binding->descriptor_table + remap->descriptor_table_offset_words;
 
+                    /* Non-arrayed resources do not hit robustness paths and should use tables as much as possible.
+                     * SBT descriptors are always considered bindless despite them being plain descriptors.
+                     * When emitting RT exports, we fall back to SM 6.6 style lowering everywhere. */
+                    can_lower = !(remap->quirks & VKD3D_SHADER_QUIRK_DESCRIPTOR_HEAP_ROBUSTNESS) ||
+                            (d3d_binding->range_size == 1 && !remap->local_root_signature);
+
                     /* If we can, lower push address + offset into a plain binding to aid readability and
                      * potentially better optimization for drivers. */
                     if ((remap->shader_interface_flags & VKD3D_SHADER_INTERFACE_HEAP_LOWERING) &&
-                        !(remap->quirks & VKD3D_SHADER_QUIRK_DESCRIPTOR_HEAP_ROBUSTNESS) &&
-                        !remap->skip_heap_lowering &&
+                        can_lower && !remap->skip_heap_lowering &&
                         !(binding->flags & VKD3D_SHADER_BINDING_FLAG_RAW_VA))
                     {
                         vk_binding->bindless.use_heap = DXIL_SPV_FALSE;
@@ -693,11 +705,11 @@ static const struct vkd3d_quirk_to_dxil_mapping
     { VKD3D_SHADER_QUIRK_IGNORE_PRIMITIVE_SHADING_RATE, DXIL_SPV_SHADER_QUIRK_IGNORE_PRIMITIVE_SHADING_RATE },
     { VKD3D_SHADER_QUIRK_FORCE_TGSM_BARRIERS, DXIL_SPV_SHADER_QUIRK_GROUP_SHARED_AUTO_BARRIER },
     { VKD3D_SHADER_QUIRK_ROBUST_COMPUTE_QUAD_BROADCAST, DXIL_SPV_SHADER_QUIRK_ROBUST_COMPUTE_QUAD_BROADCAST },
-    { VKD3D_SHADER_QUIRK_PRECISE_FMA, DXIL_SPV_SHADER_QUIRK_PRECISE_FMA },
     { VKD3D_SHADER_QUIRK_CLAMP_WAVE_SIZE_TO_THREAD_GROUP32, DXIL_SPV_SHADER_QUIRK_CLAMP_WAVE_SIZE_TO_THREAD_GROUP_32 },
     { VKD3D_SHADER_QUIRK_ENABLE_FAIR_SCHEDULING, DXIL_SPV_SHADER_QUIRK_NON_SEMANTIC_SIGNAL_CONCURRENT_WORKGROUP },
     { VKD3D_SHADER_QUIRK_FORCE_NONUNIFORM_RT, DXIL_SPV_SHADER_QUIRK_FORCE_NONUNIFORM },
     { VKD3D_SHADER_QUIRK_FORCE_DENORM_LEGACY_FP16_CONVERSIONS, DXIL_SPV_SHADER_QUIRK_FORCE_DENORM_PRESERVE_FP16_CONVERSIONS },
+    { VKD3D_SHADER_QUIRK_LEGACY_MEMORY_MODEL_COHERENT_IMAGES, DXIL_SPV_SHADER_QUIRK_FORCE_LEGACY_MEMORY_MODEL_COHERENT_IMAGES },
 };
 
 static bool vkd3d_dxil_converter_set_quirks(dxil_spv_converter converter,
@@ -1318,6 +1330,21 @@ static int vkd3d_dxil_converter_set_options(dxil_spv_converter converter,
                     return VKD3D_ERROR_NOT_IMPLEMENTED;
                 }
             }
+            else if (compiler_args->target_extensions[i] == VKD3D_SHADER_TARGET_EXTENSION_COOPMAT_MAINTENANCE_1_CONVERSIONS)
+            {
+                /* Only expose the conversions for now. We don't need the others at the moment,
+                 * but may become relevant in SM 6.10 linalg or something ... */
+                static const dxil_spv_option_cooperative_matrix_maintenance1_support coopmat = {
+                    { DXIL_SPV_OPTION_COOPERATIVE_MATRIX_MAINTENANCE_1_SUPPORT }, DXIL_SPV_FALSE, DXIL_SPV_TRUE,
+                    DXIL_SPV_FALSE, DXIL_SPV_FALSE,
+                };
+
+                if (dxil_spv_converter_add_option(converter, &coopmat.base) != DXIL_SPV_SUCCESS)
+                {
+                    ERR("dxil-spirv does not support COOPERATIVE_MATRIX_1_SUPPORT.\n");
+                    return VKD3D_ERROR_NOT_IMPLEMENTED;
+                }
+            }
         }
 
         if (compiler_args->driver_version)
@@ -1385,11 +1412,15 @@ static int vkd3d_dxil_converter_set_options(dxil_spv_converter converter,
             }
         }
 
+        dxil_spv_converter_set_can_feed_rasterizer(converter,
+            compiler_args->last_pre_rasterization ? DXIL_SPV_TRUE : DXIL_SPV_FALSE);
+
         if (compiler_args->multiview.enable)
         {
             struct dxil_spv_option_view_instancing helper = {{ DXIL_SPV_OPTION_VIEW_INSTANCING }};
             helper.enabled = DXIL_SPV_TRUE;
-            helper.last_pre_rasterization_stage = compiler_args->multiview.last_pre_rasterization ?
+            /* Kinda obsolete now. */
+            helper.last_pre_rasterization_stage = compiler_args->last_pre_rasterization ?
                     DXIL_SPV_TRUE : DXIL_SPV_FALSE;
             /* TODO: If we have forced view instancing, we need to set this to UINT32_MAX. */
             /* TODO: If we dynamically cannot do view instancing, we need to set meta descriptors. */
@@ -1496,6 +1527,7 @@ int vkd3d_shader_compile_dxil(const struct vkd3d_shader_code *dxbc,
     unsigned int heuristic_min_wave_size;
     unsigned int heuristic_max_wave_size;
     dxil_spv_converter converter = NULL;
+    unsigned int cs_workgroup_size[3];
     dxil_spv_parsed_blob blob = NULL;
     dxil_spv_compiled_spirv compiled;
     vkd3d_shader_quirks_t quirks;
@@ -1681,9 +1713,9 @@ int vkd3d_shader_compile_dxil(const struct vkd3d_shader_code *dxbc,
     }
 
     dxil_spv_converter_get_compute_workgroup_dimensions(converter,
-            &spirv->meta.cs_workgroup_size[0],
-            &spirv->meta.cs_workgroup_size[1],
-            &spirv->meta.cs_workgroup_size[2]);
+            &cs_workgroup_size[0], &cs_workgroup_size[1], &cs_workgroup_size[2]);
+    for (i = 0; i < 3; i++)
+        spirv->meta.cs_workgroup_size[i] = (uint16_t)cs_workgroup_size[i];
     dxil_spv_converter_get_patch_vertex_count(converter, &spirv->meta.patch_vertex_count);
 
     if (stage == DXIL_SPV_STAGE_HULL)

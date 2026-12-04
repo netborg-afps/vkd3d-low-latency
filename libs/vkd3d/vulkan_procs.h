@@ -158,7 +158,6 @@ VK_DEVICE_PFN(vkDestroySemaphore)
 VK_DEVICE_PFN(vkDestroyShaderModule)
 VK_DEVICE_PFN(vkDeviceWaitIdle)
 VK_DEVICE_PFN(vkEndCommandBuffer)
-VK_DEVICE_PFN(vkFlushMappedMemoryRanges)
 VK_DEVICE_PFN(vkFreeCommandBuffers)
 VK_DEVICE_PFN(vkFreeDescriptorSets)
 VK_DEVICE_PFN(vkFreeMemory)
@@ -181,7 +180,6 @@ VK_DEVICE_PFN(vkGetImageSubresourceLayout)
 VK_DEVICE_PFN(vkGetPipelineCacheData)
 VK_DEVICE_PFN(vkGetQueryPoolResults)
 VK_DEVICE_PFN(vkGetSemaphoreCounterValue)
-VK_DEVICE_PFN(vkInvalidateMappedMemoryRanges)
 VK_DEVICE_PFN(vkMapMemory)
 VK_DEVICE_PFN(vkMergePipelineCaches)
 VK_DEVICE_PFN(vkQueueBindSparse)
@@ -412,6 +410,9 @@ VK_DEVICE_EXT_PFN(vkQueueNotifyOutOfBandNV)
 
 /* VK_KHR_cooperative_matrix */
 VK_INSTANCE_EXT_PFN(vkGetPhysicalDeviceCooperativeMatrixPropertiesKHR)
+
+/* VK_EXT_cooperative_matrix_maintenance1 */
+VK_INSTANCE_EXT_PFN(vkGetPhysicalDeviceCooperativeMatrixProperties2EXT)
 
 /* VK_AMD_anti_lag */
 VK_DEVICE_EXT_PFN(vkAntiLagUpdateAMD)

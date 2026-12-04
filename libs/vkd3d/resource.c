@@ -166,6 +166,43 @@ static inline VkDeviceSize adjust_sparse_buffer_size(VkDeviceSize size)
     return size;
 }
 
+VkBufferUsageFlags2 vkd3d_device_get_buffer_usage(struct d3d12_device *device, const D3D12_HEAP_PROPERTIES *heap_properties)
+{
+    VkBufferUsageFlags2 usage = VK_BUFFER_USAGE_2_SHADER_DEVICE_ADDRESS_BIT
+            | VK_BUFFER_USAGE_2_TRANSFER_SRC_BIT
+            | VK_BUFFER_USAGE_2_TRANSFER_DST_BIT
+            | VK_BUFFER_USAGE_2_UNIFORM_BUFFER_BIT
+            | VK_BUFFER_USAGE_2_STORAGE_BUFFER_BIT
+            | VK_BUFFER_USAGE_2_UNIFORM_TEXEL_BUFFER_BIT
+            | VK_BUFFER_USAGE_2_STORAGE_TEXEL_BUFFER_BIT
+            | VK_BUFFER_USAGE_2_INDEX_BUFFER_BIT
+            | VK_BUFFER_USAGE_2_VERTEX_BUFFER_BIT
+            | VK_BUFFER_USAGE_2_INDIRECT_BUFFER_BIT;
+
+    if (device->device_info.conditional_rendering_features.conditionalRendering)
+        usage |= VK_BUFFER_USAGE_2_CONDITIONAL_RENDERING_BIT_EXT;
+
+    if (device->device_info.xfb_features.transformFeedback)
+    {
+        usage |= VK_BUFFER_USAGE_2_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT
+                | VK_BUFFER_USAGE_2_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT;
+    }
+
+    if (d3d12_device_supports_ray_tracing_tier_1_0(device))
+    {
+        /* Allows us to place GENERIC acceleration structures on top of VkBuffers.
+         * This should only be allowed on non-host visible heaps. UPLOAD / READBACK is banned
+         * because of resource state rules, but CUSTOM might be allowed, needs to be verified. */
+        if (!heap_properties || heap_properties->Type == D3D12_HEAP_TYPE_DEFAULT || !is_cpu_accessible_heap(heap_properties))
+            usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
+        /* This is always allowed. Used for vertex/index buffer inputs to RTAS build. */
+        usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+                 VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR;
+    }
+
+    return usage;
+}
+
 HRESULT vkd3d_create_buffer(struct d3d12_device *device,
         const D3D12_HEAP_PROPERTIES *heap_properties, D3D12_HEAP_FLAGS heap_flags,
         const D3D12_RESOURCE_DESC1 *desc, const char *tag, VkBuffer *vk_buffer)
@@ -174,16 +211,18 @@ HRESULT vkd3d_create_buffer(struct d3d12_device *device,
     VkBufferDeviceAddressAlignmentAllocateInfoVALVE alignment_info;
     VkExternalMemoryBufferCreateInfo external_info;
     const bool sparse_resource = !heap_properties;
+    VkBufferUsageFlags2CreateInfo buffer_usage;
     VkBufferCreateInfo buffer_info;
-    D3D12_HEAP_TYPE heap_type;
     VkResult vr;
 
-    heap_type = heap_properties ? heap_properties->Type : D3D12_HEAP_TYPE_DEFAULT;
+    memset(&buffer_usage, 0, sizeof(buffer_usage));
+    buffer_usage.sType = VK_STRUCTURE_TYPE_BUFFER_USAGE_FLAGS_2_CREATE_INFO;
+    buffer_usage.usage = vkd3d_device_get_buffer_usage(device, heap_properties);
 
+    memset(&buffer_info, 0, sizeof(buffer_info));
     buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
-    buffer_info.pNext = NULL;
-    buffer_info.flags = 0;
     buffer_info.size = desc->Width;
+    vk_prepend_struct(&buffer_info, &buffer_usage);
 
     /* This is only used by OpenExistingHeapFrom*,
      * and external host memory is the only way for us to do CROSS_ADAPTER. */
@@ -210,46 +249,6 @@ HRESULT vkd3d_create_buffer(struct d3d12_device *device,
             vk_prepend_struct(&buffer_info, &alignment_info);
         }
     }
-
-    buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT
-            | VK_BUFFER_USAGE_TRANSFER_DST_BIT
-            | VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT
-            | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT
-            | VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT
-            | VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT
-            | VK_BUFFER_USAGE_INDEX_BUFFER_BIT
-            | VK_BUFFER_USAGE_VERTEX_BUFFER_BIT
-            | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
-
-    if (device->vk_info.EXT_conditional_rendering)
-        buffer_info.usage |= VK_BUFFER_USAGE_CONDITIONAL_RENDERING_BIT_EXT;
-
-    if (device->vk_info.EXT_transform_feedback)
-    {
-        buffer_info.usage |= VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_BUFFER_BIT_EXT
-                | VK_BUFFER_USAGE_TRANSFORM_FEEDBACK_COUNTER_BUFFER_BIT_EXT;
-    }
-
-    if (d3d12_device_supports_ray_tracing_tier_1_0(device))
-    {
-        /* Allows us to place GENERIC acceleration structures on top of VkBuffers.
-         * This should only be allowed on non-host visible heaps. UPLOAD / READBACK is banned
-         * because of resource state rules, but CUSTOM might be allowed, needs to be verified. */
-        if (heap_type == D3D12_HEAP_TYPE_DEFAULT || !is_cpu_accessible_heap(heap_properties))
-            buffer_info.usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
-        /* This is always allowed. Used for vertex/index buffer inputs to RTAS build. */
-        buffer_info.usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
-                VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR;
-    }
-
-    if (heap_type == D3D12_HEAP_TYPE_UPLOAD)
-        buffer_info.usage &= ~VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-    else if (heap_type == D3D12_HEAP_TYPE_READBACK)
-    {
-        buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
-    }
-
-    buffer_info.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
     /* Buffers always have properties of D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS. */
     if (desc->Flags & D3D12_RESOURCE_FLAG_ALLOW_SIMULTANEOUS_ACCESS)
@@ -2513,67 +2512,6 @@ static HRESULT STDMETHODCALLTYPE d3d12_resource_GetDevice(d3d12_resource_iface *
     return d3d12_device_query_interface(resource->device, iid, device);
 }
 
-static bool d3d12_resource_get_mapped_memory_range(struct d3d12_resource *resource,
-        UINT subresource, const D3D12_RANGE *range, VkMappedMemoryRange *vk_mapped_range)
-{
-    const struct d3d12_device *device = resource->device;
-
-    if (range && range->End <= range->Begin)
-        return false;
-
-    if (device->memory_properties.memoryTypes[resource->mem.device_allocation.vk_memory_type].propertyFlags & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)
-        return false;
-
-    vk_mapped_range->sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
-    vk_mapped_range->pNext = NULL;
-    vk_mapped_range->memory = resource->mem.device_allocation.vk_memory;
-
-    if (resource->desc.Dimension == D3D12_RESOURCE_DIMENSION_BUFFER)
-    {
-        vk_mapped_range->offset = resource->mem.offset;
-        vk_mapped_range->size = resource->desc.Width;
-    }
-    else
-    {
-        FIXME("Not implemented for textures.\n");
-        return false;
-    }
-
-    if (range)
-    {
-        vk_mapped_range->offset += range->Begin;
-        vk_mapped_range->size = range->End - range->Begin;
-    }
-
-    vkd3d_mapped_memory_range_align(device, vk_mapped_range, resource->mem.device_allocation.size);
-
-    return true;
-}
-
-static void d3d12_resource_invalidate_range(struct d3d12_resource *resource,
-        UINT subresource, const D3D12_RANGE *read_range)
-{
-    const struct vkd3d_vk_device_procs *vk_procs = &resource->device->vk_procs;
-    VkMappedMemoryRange mapped_range;
-
-    if (!d3d12_resource_get_mapped_memory_range(resource, subresource, read_range, &mapped_range))
-        return;
-
-    VK_CALL(vkInvalidateMappedMemoryRanges(resource->device->vk_device, 1, &mapped_range));
-}
-
-static void d3d12_resource_flush_range(struct d3d12_resource *resource,
-        UINT subresource, const D3D12_RANGE *written_range)
-{
-    const struct vkd3d_vk_device_procs *vk_procs = &resource->device->vk_procs;
-    VkMappedMemoryRange mapped_range;
-
-    if (!d3d12_resource_get_mapped_memory_range(resource, subresource, written_range, &mapped_range))
-        return;
-
-    VK_CALL(vkFlushMappedMemoryRanges(resource->device->vk_device, 1, &mapped_range));
-}
-
 static void d3d12_resource_get_map_ptr(struct d3d12_resource *resource, void **data)
 {
     assert(resource->mem.cpu_address);
@@ -2631,7 +2569,6 @@ static HRESULT STDMETHODCALLTYPE d3d12_resource_Map(d3d12_resource_iface *iface,
         TRACE("Returning pointer %p.\n", *data);
     }
 
-    d3d12_resource_invalidate_range(resource, sub_resource, read_range);
     return S_OK;
 }
 
@@ -2650,8 +2587,6 @@ static void STDMETHODCALLTYPE d3d12_resource_Unmap(d3d12_resource_iface *iface, 
         WARN("Sub-resource index %u is out of range (%u sub-resources).\n", sub_resource, sub_resource_count);
         return;
     }
-
-    d3d12_resource_flush_range(resource, sub_resource, written_range);
 }
 
 static D3D12_RESOURCE_DESC * STDMETHODCALLTYPE d3d12_resource_GetDesc(d3d12_resource_iface *iface,
@@ -2690,8 +2625,6 @@ static HRESULT STDMETHODCALLTYPE d3d12_resource_WriteToSubresource(d3d12_resourc
     struct d3d12_resource *resource = impl_from_ID3D12Resource2(iface);
     struct vkd3d_subresource_layout *subresource_layout;
     struct d3d12_device *device = resource->device;
-    const struct vkd3d_vk_device_procs *vk_procs;
-    VkMappedMemoryRange mapped_range = { 0 };
     struct vkd3d_format_footprint footprint;
     const struct vkd3d_format *format;
     uint32_t plane_idx;
@@ -2699,8 +2632,6 @@ static HRESULT STDMETHODCALLTYPE d3d12_resource_WriteToSubresource(d3d12_resourc
     VkOffset3D offset;
     uint8_t *dst_data;
     D3D12_BOX box;
-
-    vk_procs = &device->vk_procs;
 
     TRACE("iface %p, src_data %p, src_row_pitch %u, src_slice_pitch %u, "
             "dst_sub_resource %u, dst_box %s.\n",
@@ -2765,14 +2696,6 @@ static HRESULT STDMETHODCALLTYPE d3d12_resource_WriteToSubresource(d3d12_resourc
     vkd3d_format_copy_data(format, src_data, src_row_pitch, src_slice_pitch, dst_data,
             subresource_layout->row_pitch, subresource_layout->depth_pitch, extent.width, extent.height, extent.depth);
 
-    mapped_range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
-    mapped_range.memory = resource->mem.device_allocation.vk_memory;
-    mapped_range.offset = resource->mem.offset + subresource_layout->offset;
-    mapped_range.size = (extent.depth - 1) * subresource_layout->depth_pitch +
-      extent.height * subresource_layout->row_pitch;
-    vkd3d_mapped_memory_range_align(device, &mapped_range, resource->mem.device_allocation.size);
-    VK_CALL(vkFlushMappedMemoryRanges(device->vk_device, 1, &mapped_range));
-
     return vkd3d_memory_transfer_queue_write_subresource(&device->memory_transfers,
             resource, dst_sub_resource, offset, extent);
 }
@@ -2782,17 +2705,12 @@ static HRESULT STDMETHODCALLTYPE d3d12_resource_ReadFromSubresource(d3d12_resour
         UINT src_sub_resource, const D3D12_BOX *src_box)
 {
     struct d3d12_resource *resource = impl_from_ID3D12Resource2(iface);
-    struct d3d12_device *device = resource->device;
     struct vkd3d_subresource_layout *subresource_layout;
-    const struct vkd3d_vk_device_procs *vk_procs;
-    VkMappedMemoryRange mapped_range = { 0 };
     struct vkd3d_format_footprint footprint;
     const struct vkd3d_format *format;
     uint32_t plane_idx;
     uint8_t *src_data;
     D3D12_BOX box;
-
-    vk_procs = &device->vk_procs;
 
     TRACE("iface %p, dst_data %p, dst_row_pitch %u, dst_slice_pitch %u, "
             "src_sub_resource %u, src_box %s.\n",
@@ -2845,14 +2763,6 @@ static HRESULT STDMETHODCALLTYPE d3d12_resource_ReadFromSubresource(d3d12_resour
 
     src_data += subresource_layout->offset + vkd3d_format_get_data_offset(format,
             subresource_layout->row_pitch, subresource_layout->depth_pitch, src_box->left, src_box->top, src_box->front);
-
-    mapped_range.sType = VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE;
-    mapped_range.memory = resource->mem.device_allocation.vk_memory;
-    mapped_range.offset = resource->mem.offset + subresource_layout->offset;
-    mapped_range.size = (src_box->back - src_box->front - 1) * subresource_layout->depth_pitch +
-      (src_box->bottom - src_box->top) * subresource_layout->row_pitch;
-    vkd3d_mapped_memory_range_align(device, &mapped_range, resource->mem.device_allocation.size);
-    VK_CALL(vkInvalidateMappedMemoryRanges(device->vk_device, 1, &mapped_range));
 
     vkd3d_format_copy_data(format, src_data, subresource_layout->row_pitch,
             subresource_layout->depth_pitch, dst_data, dst_row_pitch, dst_slice_pitch,
@@ -4290,21 +4200,22 @@ static HRESULT d3d12_resource_create(struct d3d12_device *device, uint32_t flags
             FIXME_ONCE("ReadFromSubresource may be buggy on host-visible images with ALLOW_SIMULTANEOUS_ACCESS | ALLOW_UNORDERED_ACCESS.\n");
     }
 
-    if ((flags & VKD3D_RESOURCE_COMMITTED) &&
-        device->device_info.memory_priority_features.memoryPriority &&
-        (desc->Flags & high_priority_resource_flags))
+    if ((flags & VKD3D_RESOURCE_COMMITTED) && device->device_info.memory_priority_features.memoryPriority)
     {
-        size_t resource_size = d3d12_resource_is_texture(object) ?
-            vkd3d_compute_resource_layouts_from_desc(device, &object->desc, NULL) :
-            object->desc.Width;
-        uint32_t adjust = vkd3d_get_priority_adjust(resource_size);
-
-        object->priority.d3d12priority = D3D12_RESIDENCY_PRIORITY_HIGH | adjust;
-
-        if (device->device_info.pageable_device_memory_features.pageableDeviceLocalMemory)
+        if (desc->Flags & high_priority_resource_flags)
         {
-            if (object->heap_flags & D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT)
-                object->priority.residency_count = 0;
+            size_t resource_size = d3d12_resource_is_texture(object) ?
+                vkd3d_compute_resource_layouts_from_desc(device, &object->desc, NULL) :
+                object->desc.Width;
+            uint32_t adjust = vkd3d_get_priority_adjust(resource_size);
+
+            object->priority.d3d12priority = D3D12_RESIDENCY_PRIORITY_HIGH | adjust;
+        }
+
+        if (device->device_info.pageable_device_memory_features.pageableDeviceLocalMemory &&
+            (object->heap_flags & D3D12_HEAP_FLAG_CREATE_NOT_RESIDENT))
+        {
+            object->priority.residency_count = 0;
         }
     }
 
@@ -5479,13 +5390,23 @@ static DXGI_FORMAT vkd3d_structured_srv_to_texel_buffer_dxgi_format(unsigned int
     /* If AMD reads a structured buffer as a texel buffer, it's effectively
      * the same stride that is read. NV seems to use the largest texel buffer type
      * that cleanly subdivides the large stride. For strides <= 16, this is easy,
-     * but for strides > 16, it gets a little more complicated. */
+     * but for strides > 16, it gets a little more complicated.
+     * However, if we need to read an SSBO as a texel buffer (sparse feedback on SSBO is a possible case),
+     * this will not work, since we expect it to be 32-bit.
+     * Descriptor heap for NV is effectively purely R32_UINT alias too.
+     * We cannot get perfect match with native, so do the simple thing we used to do.
+     * To enable this path again, we'd need some mechanism to teach dxil-spirv about the texel buffer type mapping first.
+     */
+
+#if 0
     if ((stride & 15) == 0)
         return DXGI_FORMAT_R32G32B32A32_UINT;
     if (stride % 12 == 0)
         return DXGI_FORMAT_R32G32B32_UINT;
     if ((stride & 7) == 0)
         return DXGI_FORMAT_R32G32_UINT;
+#endif
+
     if ((stride & 3) == 0)
         return DXGI_FORMAT_R32_UINT;
 
@@ -11187,12 +11108,27 @@ static uint32_t vkd3d_memory_info_filter_sysmem_memory_types(struct d3d12_device
     return result_mask;
 }
 
+static bool d3d12_device_supports_cached_coherent_buffer(struct d3d12_device *device, uint32_t buffer_type_mask)
+{
+    while (buffer_type_mask)
+    {
+        const VkMemoryPropertyFlags cached_coherent =
+                VK_MEMORY_PROPERTY_HOST_CACHED_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+        unsigned int type_index = vkd3d_bitmask_iter32(&buffer_type_mask);
+        if ((device->memory_properties.memoryTypes[type_index].propertyFlags & cached_coherent) == cached_coherent)
+            return true;
+    }
+
+    return false;
+}
+
 HRESULT vkd3d_memory_info_init(struct vkd3d_memory_info *info,
         struct d3d12_device *device)
 {
     const struct vkd3d_vk_device_procs *vk_procs = &device->vk_procs;
     VkDeviceBufferMemoryRequirements buffer_requirement_info;
     VkDeviceImageMemoryRequirements image_requirement_info;
+    VkBufferUsageFlags2CreateInfo buffer_usage;
     VkMemoryRequirements2 memory_requirements;
     struct vkd3d_memory_topology topology;
     VkBufferCreateInfo buffer_info;
@@ -11229,31 +11165,24 @@ HRESULT vkd3d_memory_info_init(struct vkd3d_memory_info *info,
     memory_requirements.sType = VK_STRUCTURE_TYPE_MEMORY_REQUIREMENTS_2;
     memory_requirements.pNext = NULL;
 
+    memset(&buffer_usage, 0, sizeof(buffer_usage));
+    buffer_usage.sType = VK_STRUCTURE_TYPE_BUFFER_USAGE_FLAGS_2_CREATE_INFO;
+    buffer_usage.usage = vkd3d_device_get_buffer_usage(device, NULL);
+
     memset(&buffer_info, 0, sizeof(buffer_info));
     buffer_info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
     buffer_info.size = 65536;
-    buffer_info.usage = VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
-            VK_BUFFER_USAGE_TRANSFER_DST_BIT |
-            VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
-            VK_BUFFER_USAGE_UNIFORM_TEXEL_BUFFER_BIT |
-            VK_BUFFER_USAGE_STORAGE_TEXEL_BUFFER_BIT |
-            VK_BUFFER_USAGE_INDEX_BUFFER_BIT |
-            VK_BUFFER_USAGE_VERTEX_BUFFER_BIT |
-            VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
-
-    if (device->device_info.acceleration_structure_features.accelerationStructure)
-    {
-        /* Caps are not necessarily overridden yet.
-         * Enabling RTAS should not change acceptable memory mask, but to be safe ... */
-        buffer_info.usage |=
-                VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR |
-                VK_BUFFER_USAGE_SHADER_BINDING_TABLE_BIT_KHR |
-                VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
-    }
+    vk_prepend_struct(&buffer_info, &buffer_usage);
 
     VK_CALL(vkGetDeviceBufferMemoryRequirements(device->vk_device, &buffer_requirement_info, &memory_requirements));
     buffer_type_mask = memory_requirements.memoryRequirements.memoryTypeBits;
+
+    if (!d3d12_device_supports_cached_coherent_buffer(device, buffer_type_mask))
+    {
+        /* We should probably fail this device creation, but let things limp along for now. */
+        ERR("Device does not support cached coherent memory types. This will likely lead to extremely bad performance for readbacks.\n"
+            "D3D12 requires coherent memory for all mapped memory.\n");
+    }
 
     memset(&image_info, 0, sizeof(image_info));
     image_info.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;

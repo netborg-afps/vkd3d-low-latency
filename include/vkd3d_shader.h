@@ -56,45 +56,49 @@ enum vkd3d_shader_visibility
 
 typedef uint64_t vkd3d_shader_hash_t;
 
-enum vkd3d_shader_meta_flags
-{
-    VKD3D_SHADER_META_FLAG_REPLACED = 1 << 0,
-    VKD3D_SHADER_META_FLAG_USES_SUBGROUP_OPERATIONS = 1 << 1,
-    VKD3D_SHADER_META_FLAG_USES_NATIVE_16BIT_OPERATIONS = 1 << 2,
-    VKD3D_SHADER_META_FLAG_USES_FP64 = 1 << 3,
-    VKD3D_SHADER_META_FLAG_USES_INT64 = 1 << 4,
-    VKD3D_SHADER_META_FLAG_USES_STENCIL_EXPORT = 1 << 5,
-    VKD3D_SHADER_META_FLAG_USES_FRAGMENT_FULLY_COVERED = 1 << 6,
-    VKD3D_SHADER_META_FLAG_USES_SHADER_VIEWPORT_INDEX_LAYER = 1 << 7,
-    VKD3D_SHADER_META_FLAG_USES_SPARSE_RESIDENCY = 1 << 8,
-    VKD3D_SHADER_META_FLAG_USES_INT64_ATOMICS = 1 << 9,
-    VKD3D_SHADER_META_FLAG_USES_INT64_ATOMICS_IMAGE = 1 << 10,
-    VKD3D_SHADER_META_FLAG_USES_FRAGMENT_BARYCENTRIC = 1 << 11,
-    VKD3D_SHADER_META_FLAG_USES_SAMPLE_RATE_SHADING = 1 << 12,
-    VKD3D_SHADER_META_FLAG_USES_RASTERIZER_ORDERED_VIEWS = 1 << 13,
-    VKD3D_SHADER_META_FLAG_EMITS_LINES = 1 << 14,
-    VKD3D_SHADER_META_FLAG_EMITS_TRIANGLES = 1 << 15,
-    VKD3D_SHADER_META_FLAG_FORCE_COMPUTE_BARRIER_AFTER_DISPATCH = 1 << 16,
-    VKD3D_SHADER_META_FLAG_EXPORTS_SAMPLE_MASK = 1 << 17,
-    VKD3D_SHADER_META_FLAG_FORCE_PRE_RASTERIZATION_BEFORE_DISPATCH = 1 << 18,
-    VKD3D_SHADER_META_FLAG_FORCE_GRAPHICS_BEFORE_DISPATCH = 1 << 19,
-    VKD3D_SHADER_META_FLAG_FORCE_COMPUTE_BARRIER_BEFORE_DISPATCH = 1 << 20,
-    VKD3D_SHADER_META_FLAG_USES_DEPTH_STENCIL_WRITE = 1 << 21,
-    VKD3D_SHADER_META_FLAG_DISABLE_OPTIMIZATIONS = 1 << 22,
-    VKD3D_SHADER_META_FLAG_POINT_MODE_TESSELLATION = 1 << 23,
-    VKD3D_SHADER_META_FLAG_USES_COOPERATIVE_MATRIX = 1 << 24,
-    VKD3D_SHADER_META_FLAG_USES_COOPERATIVE_MATRIX_FP8 = 1 << 25,
-    VKD3D_SHADER_META_FLAG_FORCE_GRAPHICS_BARRIER_BEFORE_RENDER_PASS = 1 << 26,
-    VKD3D_SHADER_META_FLAG_FORCE_GRAPHICS_BARRIER_BEFORE_DRAW = 1 << 27,
-    VKD3D_SHADER_META_FLAG_FEEDBACK_LOOP = 1 << 28,
-    VKD3D_SHADER_META_FLAG_ALLOW_WAVE32 = 1 << 29
-};
+#define VKD3D_SHADER_META_FLAG_REPLACED (1ull << 0)
+#define VKD3D_SHADER_META_FLAG_USES_SUBGROUP_OPERATIONS (1ull << 1)
+#define VKD3D_SHADER_META_FLAG_USES_NATIVE_16BIT_OPERATIONS (1ull << 2)
+#define VKD3D_SHADER_META_FLAG_USES_FP64 (1ull << 3)
+#define VKD3D_SHADER_META_FLAG_USES_INT64 (1ull << 4)
+#define VKD3D_SHADER_META_FLAG_USES_STENCIL_EXPORT (1ull << 5)
+#define VKD3D_SHADER_META_FLAG_USES_FRAGMENT_FULLY_COVERED (1ull << 6)
+#define VKD3D_SHADER_META_FLAG_USES_SHADER_VIEWPORT_INDEX_LAYER (1ull << 7)
+#define VKD3D_SHADER_META_FLAG_USES_SPARSE_RESIDENCY (1ull << 8)
+#define VKD3D_SHADER_META_FLAG_USES_INT64_ATOMICS (1ull << 9)
+#define VKD3D_SHADER_META_FLAG_USES_INT64_ATOMICS_IMAGE (1ull << 10)
+#define VKD3D_SHADER_META_FLAG_USES_FRAGMENT_BARYCENTRIC (1ull << 11)
+#define VKD3D_SHADER_META_FLAG_USES_SAMPLE_RATE_SHADING (1ull << 12)
+#define VKD3D_SHADER_META_FLAG_USES_RASTERIZER_ORDERED_VIEWS (1ull << 13)
+#define VKD3D_SHADER_META_FLAG_EMITS_LINES (1ull << 14)
+#define VKD3D_SHADER_META_FLAG_EMITS_TRIANGLES (1ull << 15)
+#define VKD3D_SHADER_META_FLAG_FORCE_COMPUTE_BARRIER_AFTER_DISPATCH (1ull << 16)
+#define VKD3D_SHADER_META_FLAG_EXPORTS_SAMPLE_MASK (1ull << 17)
+#define VKD3D_SHADER_META_FLAG_FORCE_PRE_RASTERIZATION_BEFORE_DISPATCH (1ull << 18)
+#define VKD3D_SHADER_META_FLAG_FORCE_GRAPHICS_BEFORE_DISPATCH (1ull << 19)
+#define VKD3D_SHADER_META_FLAG_FORCE_COMPUTE_BARRIER_BEFORE_DISPATCH (1ull << 20)
+#define VKD3D_SHADER_META_FLAG_USES_DEPTH_STENCIL_WRITE (1ull << 21)
+#define VKD3D_SHADER_META_FLAG_DISABLE_OPTIMIZATIONS (1ull << 22)
+#define VKD3D_SHADER_META_FLAG_POINT_MODE_TESSELLATION (1ull << 23)
+#define VKD3D_SHADER_META_FLAG_USES_COOPERATIVE_MATRIX (1ull << 24)
+#define VKD3D_SHADER_META_FLAG_USES_COOPERATIVE_MATRIX_FP8 (1ull << 25)
+#define VKD3D_SHADER_META_FLAG_FORCE_GRAPHICS_BARRIER_BEFORE_RENDER_PASS (1ull << 26)
+#define VKD3D_SHADER_META_FLAG_FORCE_GRAPHICS_BARRIER_BEFORE_DRAW (1ull << 27)
+#define VKD3D_SHADER_META_FLAG_FEEDBACK_LOOP (1ull << 28)
+#define VKD3D_SHADER_META_FLAG_ALLOW_WAVE32 (1ull << 29)
+#define VKD3D_SHADER_META_FLAG_EXPORTS_VIEWPORT_INDEX (1ull << 30)
+/* Bit 31 is vacant. Intentional to test that 64-bits are plumbed through. */
+#define VKD3D_SHADER_META_FLAG_USES_RAY_QUERY (1ull << 32)
+
+typedef uint64_t vkd3d_shader_meta_flags_t;
 
 struct vkd3d_shader_meta
 {
     vkd3d_shader_hash_t hash;
-    unsigned int cs_workgroup_size[3]; /* Only contains valid data if uses_subgroup_size is true. */
-    unsigned int patch_vertex_count; /* Relevant for HS. May be 0, in which case the patch vertex count is not known. */
+    vkd3d_shader_meta_flags_t flags;
+    uint16_t cs_workgroup_size[3]; /* Only contains valid data if uses_subgroup_size is true. */
+    uint16_t padding;
+    uint32_t patch_vertex_count; /* Relevant for HS. May be 0, in which case the patch vertex count is not known. */
     uint8_t cs_wave_size_min; /* If non-zero, minimum or required subgroup size. */
     uint8_t cs_wave_size_max; /* If non-zero, maximum subgroup size. */
     uint8_t cs_wave_size_preferred; /* If non-zero, preferred subgroup size. */
@@ -103,7 +107,6 @@ struct vkd3d_shader_meta
         uint8_t gs_input_topology; /* VkPrimitiveTopology */
         uint8_t patch_location_offset; /* Hull output, Domain input */
     };
-    uint32_t flags; /* vkd3d_shader_meta_flags */
 };
 STATIC_ASSERT(sizeof(struct vkd3d_shader_meta) == 32);
 
@@ -448,6 +451,7 @@ enum vkd3d_shader_target_extension
     VKD3D_SHADER_TARGET_EXTENSION_FLOAT_CONTROLS_2,
     VKD3D_SHADER_TARGET_EXTENSION_SHADER_ABORT,
     VKD3D_SHADER_TARGET_EXTENSION_SHADER_IMPLIED_SSBO_ALIGNMENT,
+    VKD3D_SHADER_TARGET_EXTENSION_COOPMAT_MAINTENANCE_1_CONVERSIONS,
     VKD3D_SHADER_TARGET_EXTENSION_COUNT,
 };
 
@@ -562,8 +566,7 @@ enum vkd3d_shader_target_extension
 
 #define VKD3D_SHADER_QUIRK_IGNORE_PRIMITIVE_SHADING_RATE (1ull << 32)
 
-/* Use precise fma instead of the spec correct mad. To workaround issues with invariance. */
-#define VKD3D_SHADER_QUIRK_PRECISE_FMA (1ull << 33)
+/* Bit 33 vacant */
 
 /* If the threadgroup size is 32, lower reported WaveSize to shader accordingly.
  * Some games assume they can get away with only <= wave32. */
@@ -591,6 +594,10 @@ enum vkd3d_shader_target_extension
  * Turnip on 7xx chips cannot, so we may need soft-float in some rare cases
  * where denorms really matter to visual output. */
 #define VKD3D_SHADER_QUIRK_FORCE_DENORM_LEGACY_FP16_CONVERSIONS (1ull << 40)
+
+/* Bit 41 vacant */
+
+#define VKD3D_SHADER_QUIRK_LEGACY_MEMORY_MODEL_COHERENT_IMAGES (1ull << 42)
 
 typedef uint64_t vkd3d_shader_quirks_t;
 
@@ -638,10 +645,11 @@ struct vkd3d_shader_compile_arguments
     uint32_t nv_shader_extn_uav_slot;
     uint32_t nv_shader_extn_uav_space;
 
+    bool last_pre_rasterization;
+
     struct
     {
         bool enable;
-        bool last_pre_rasterization;
     } multiview;
 };
 

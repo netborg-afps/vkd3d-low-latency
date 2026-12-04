@@ -267,8 +267,6 @@ struct dxgi_vk_swap_chain
 
         struct vkd3d_swapchain_info pipeline;
 
-        uint32_t is_occlusion_state; /* Updated atomically. */
-
         /* State tracking in present tasks on how to deal with swapchain recreation. */
         bool force_swapchain_recreation;
         bool is_surface_lost;
@@ -1007,51 +1005,6 @@ static void dxgi_vk_swap_chain_set_hdr_metadata(struct dxgi_vk_swap_chain *chain
     VK_CALL(vkSetHdrMetadataEXT(chain->queue->device->vk_device, 1, &chain->present.vk_swapchain, &hdr_metadata));
 }
 
-#ifdef _WIN32
-static bool dxgi_vk_swap_chain_present_task_is_idle(struct dxgi_vk_swap_chain *chain)
-{
-    uint64_t presented_count = vkd3d_atomic_uint64_load_explicit(&chain->present.present_count, vkd3d_memory_order_acquire);
-    return presented_count == chain->user.present_count;
-}
-
-static bool dxgi_vk_swap_chain_is_occluded(struct dxgi_vk_swap_chain *chain)
-{
-    const struct vkd3d_vk_device_procs *vk_procs = &chain->queue->device->vk_procs;
-    VkPhysicalDevice vk_physical_device = chain->queue->device->vk_physical_device;
-    VkSurfaceCapabilitiesKHR surface_caps;
-
-    VK_CALL(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk_physical_device, chain->vk_surface, &surface_caps));
-    /* Win32 jank, when these are 0 we cannot create a swapchain. */
-    return surface_caps.maxImageExtent.width == 0 || surface_caps.maxImageExtent.height == 0;
-}
-#endif
-
-static bool dxgi_vk_swap_chain_present_is_occluded(struct dxgi_vk_swap_chain *chain, UINT flags)
-{
-#ifdef _WIN32
-    uint32_t occlusion_state = vkd3d_atomic_uint32_load_explicit(&chain->present.is_occlusion_state,
-            vkd3d_memory_order_relaxed);
-
-    /* If we are already occluded, or the app is explicitly testing for occlusion,
-     * query the surface directly when the present task is idle to detect state changes.
-     * In the steady non-occluded state, rely on observed behavior from the presentation thread
-     * to avoid an expensive vkGetPhysicalDeviceSurfaceCapabilitiesKHR roundtrip on every present. */
-    if ((occlusion_state || (flags & DXGI_PRESENT_TEST)) && dxgi_vk_swap_chain_present_task_is_idle(chain))
-    {
-        occlusion_state = dxgi_vk_swap_chain_is_occluded(chain);
-        vkd3d_atomic_uint32_store_explicit(&chain->present.is_occlusion_state, occlusion_state,
-                vkd3d_memory_order_relaxed);
-    }
-
-    return occlusion_state != 0;
-#else
-    /* Irrelevant on native build. */
-    (void)chain;
-    (void)flags;
-    return false;
-#endif
-}
-
 static void dxgi_vk_swap_chain_present_callback(void *chain);
 
 static void dxgi_vk_swap_chain_wait_internal_handle(struct dxgi_vk_swap_chain *chain, bool low_latency_enable)
@@ -1133,11 +1086,7 @@ static HRESULT STDMETHODCALLTYPE dxgi_vk_swap_chain_Present(IDXGIVkSwapChain2 *i
             iface, SyncInterval, PresentFlags, pPresentParameters);
     (void)pPresentParameters;
 
-    if (dxgi_vk_swap_chain_present_is_occluded(chain, PresentFlags))
-    {
-        pacer_notify_aborted_present(chain->queue->device->pacer_device, chain);
-        return DXGI_STATUS_OCCLUDED;
-    }
+    /* Defer this to DXVK DXGI since it checks the HWND directly. */
     if (PresentFlags & DXGI_PRESENT_TEST)
     {
         pacer_notify_aborted_present(chain->queue->device->pacer_device, chain);
@@ -1744,44 +1693,59 @@ static VkColorSpaceKHR convert_color_space(DXGI_COLOR_SPACE_TYPE dxgi_color_spac
     }
 }
 
-static bool dxgi_vk_swap_chain_accept_format(const VkSurfaceFormatKHR *format, VkFormat vk_format)
+static unsigned int get_present_format_bit_depth(VkFormat format)
 {
-    if (vk_format == VK_FORMAT_UNDEFINED)
+    switch (format)
     {
-        switch (format->format)
-        {
-            case VK_FORMAT_R8G8B8A8_UNORM:
-            case VK_FORMAT_B8G8R8A8_UNORM:
-            case VK_FORMAT_A8B8G8R8_UNORM_PACK32:
-                return true;
+        case VK_FORMAT_R8G8B8A8_UNORM:
+        case VK_FORMAT_B8G8R8A8_UNORM:
+        case VK_FORMAT_A8B8G8R8_UNORM_PACK32:
+            return 8;
 
-            default:
-                return false;
-        }
-    }
-    else
-    {
-        return format->format == vk_format;
+        case VK_FORMAT_A2R10G10B10_UNORM_PACK32:
+        case VK_FORMAT_A2B10G10R10_UNORM_PACK32:
+            return 10;
+
+        default:
+            return 0;
     }
 }
 
+/* Presentation blits or draws into the swapchain image, so if there is no exact match,
+ * any format with the same bit depth works regardless of channel order.
+ * Mesa on X11 at 30-bit color depth exposes only A2R10G10B10 while DXGI R10G10B10A2 maps to A2B10G10R10. */
 static bool dxgi_vk_swap_chain_find_surface_format(struct dxgi_vk_swap_chain *chain, VkFormat vk_format,
         VkColorSpaceKHR color_space, VkSurfaceFormatKHR *format)
 {
+    unsigned int bit_depth = get_present_format_bit_depth(vk_format);
+    const VkSurfaceFormatKHR *surface_format;
     bool ret = false;
     uint32_t i;
 
     pthread_mutex_lock(&chain->properties.lock);
     dxgi_vk_swap_chain_update_formats_locked(chain, false);
+
     for (i = 0; i < chain->properties.format_count && !ret; i++)
     {
-        if (dxgi_vk_swap_chain_accept_format(&chain->properties.formats[i], vk_format) &&
-                chain->properties.formats[i].colorSpace == color_space)
+        surface_format = &chain->properties.formats[i];
+        if (surface_format->colorSpace == color_space && surface_format->format == vk_format)
         {
-            *format = chain->properties.formats[i];
+            *format = *surface_format;
             ret = true;
         }
     }
+
+    for (i = 0; i < chain->properties.format_count && !ret; i++)
+    {
+        surface_format = &chain->properties.formats[i];
+        if (surface_format->colorSpace == color_space && bit_depth &&
+            get_present_format_bit_depth(surface_format->format) == bit_depth)
+        {
+            *format = *surface_format;
+            ret = true;
+        }
+    }
+
     pthread_mutex_unlock(&chain->properties.lock);
     return ret;
 }
@@ -1796,10 +1760,12 @@ static bool dxgi_vk_swap_chain_select_format(struct dxgi_vk_swap_chain *chain, V
 
     /* If we're using sRGB swapchains, we can fallback.
      * Usually happens for RGBA8 or 10-bit UNORM and display does not support it as a present format.
-     * This can be trivially worked around by selecting e.g. BGRA8. */
+     * This can be trivially worked around by selecting e.g. BGRA8.
+     * Mesa on X11 at 30-bit color depth exposes only A2B10G10R10 UNORM. */
     if (vk_color_space == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
     {
-        return dxgi_vk_swap_chain_find_surface_format(chain, VK_FORMAT_UNDEFINED, vk_color_space, format);
+        return dxgi_vk_swap_chain_find_surface_format(chain, VK_FORMAT_B8G8R8A8_UNORM, vk_color_space, format) ||
+                dxgi_vk_swap_chain_find_surface_format(chain, VK_FORMAT_A2B10G10R10_UNORM_PACK32, vk_color_space, format);
     }
     else
     {
@@ -2094,7 +2060,6 @@ static void dxgi_vk_swap_chain_recreate_swapchain_in_present_task(struct dxgi_vk
     VkSurfaceFormatKHR surface_format;
     VkImageViewCreateInfo view_info;
     uint32_t override_image_count;
-    bool new_occlusion_state;
     char count_env[16];
     VkResult vr;
     uint32_t i;
@@ -2124,12 +2089,9 @@ static void dxgi_vk_swap_chain_recreate_swapchain_in_present_task(struct dxgi_vk
     VK_CALL(vkGetPhysicalDeviceSurfaceCapabilitiesKHR(vk_physical_device, chain->vk_surface, &surface_caps));
     dxgi_vk_swap_chain_update_wait_timing_capabilities(chain);
 
-    /* Win32 quirk. Minimized windows have maximum extents of zero. */
-    new_occlusion_state = surface_caps.maxImageExtent.width == 0 || surface_caps.maxImageExtent.height == 0;
-    vkd3d_atomic_uint32_store_explicit(&chain->present.is_occlusion_state, (uint32_t)new_occlusion_state, vkd3d_memory_order_relaxed);
-
-    /* There is nothing to do. We'll do a dummy present. */
-    if (new_occlusion_state)
+    /* Win32 quirk. Minimized windows have maximum extents of zero.
+     * Nothing we can do about it. We'll do a dummy present which pumps latency fences and such. */
+    if (surface_caps.maxImageExtent.width == 0 || surface_caps.maxImageExtent.height == 0)
         return;
 
     /* Sanity check, this cannot happen on Win32 surfaces, but could happen on Wayland. */
@@ -3934,10 +3896,6 @@ static HRESULT dxgi_vk_swap_chain_init(struct dxgi_vk_swap_chain *chain, IDXGIVk
 
     if (FAILED(hr = dxgi_vk_swap_chain_create_surface(chain, pFactory)))
         goto cleanup_common;
-
-#ifdef _WIN32
-    chain->present.is_occlusion_state = dxgi_vk_swap_chain_is_occluded(chain);
-#endif
 
     if (FAILED(hr = dxgi_vk_swap_chain_init_sync_objects(chain)))
         goto cleanup_surface;

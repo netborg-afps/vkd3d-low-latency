@@ -1,5 +1,5 @@
 # For maintainers: remember to update vcs_tag(fallback) as well
-project('vkd3d-proton', ['c', 'cpp'], version : '3.1.0-2', meson_version : '>= 0.49', default_options : [
+project('vkd3d-proton', ['c', 'cpp'], version : '3.2.0', meson_version : '>= 0.49', default_options : [
   'warning_level=2', 'c_std=c11', 'cpp_std=c++17'
 ])
 
@@ -82,6 +82,15 @@ endif
 idl_generator = generator(idl_compiler,
   output    : [ '@BASENAME@.h' ],
   arguments : [ '-h', '-o', '@OUTPUT@', '@INPUT@' ])
+
+py3 = find_program('python3')
+workaround_generator = generator(py3,
+  output    : [ '@BASENAME@.h' ],
+  arguments : [ join_paths(meson.source_root(), 'programs/generate_app_workarounds.py'), '--output', '@OUTPUT@', '@INPUT@' ])
+
+db_generator = generator(py3,
+  output    : [ '@BASENAME@.h' ],
+  arguments : [ join_paths(meson.source_root(), 'programs/generate_app_db.py'), '--output', '@OUTPUT@', '@INPUT@' ])
 
 glsl_compiler  = find_program('glslang', 'glslangValidator')
 glsl_args = [ '-V', '--target-env', 'vulkan1.3', '--vn', '@BASENAME@', '@INPUT@', '-o', '@OUTPUT@', '--depfile', '@DEPFILE@', '--quiet' ]
